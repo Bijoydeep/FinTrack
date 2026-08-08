@@ -1,0 +1,2 @@
+# FinTrack
+Finantial Expense tracker
