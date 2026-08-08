@@ -1,0 +1,112 @@
+let data=loadData();
+let selectedMonth=new Date(new Date().getFullYear(),new Date().getMonth(),1);
+const $=s=>document.querySelector(s), $$=s=>document.querySelectorAll(s);
+const money=n=>"₹"+Number(n||0).toLocaleString("en-IN",{maximumFractionDigits:0});
+const monthKey=d=>{const x=new Date(d);return `${x.getFullYear()}-${String(x.getMonth()+1).padStart(2,"0")}`};
+const currentMonth=()=>`${selectedMonth.getFullYear()}-${String(selectedMonth.getMonth()+1).padStart(2,"0")}`;
+const fmtDate=d=>new Date(d+"T00:00:00").toLocaleDateString("en-IN",{day:"2-digit",month:"short",year:"numeric"});
+const esc=s=>String(s??"").replace(/[&<>"']/g,m=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#039;"}[m]));
+
+function toast(msg,type="success"){const el=document.createElement("div");el.className=`toast ${type}`;el.textContent=msg;$("#toastContainer").appendChild(el);setTimeout(()=>el.remove(),2600)}
+function applyTheme(){document.documentElement.dataset.theme=data.theme;$("#themeText").textContent=data.theme==="dark"?"Light mode":"Dark mode";$("#themeIcon").textContent=data.theme==="dark"?"☀":"☾";setTimeout(renderCharts,20)}
+function openModal(id){$("#"+id).classList.add("open");document.body.style.overflow="hidden"}
+function closeModal(id){$("#"+id).classList.remove("open");document.body.style.overflow=""}
+function setView(view){
+  $$(".nav-item[data-view]").forEach(x=>x.classList.toggle("active",x.dataset.view===view));
+  $$(".view").forEach(x=>x.classList.remove("active"));$("#"+view+"View").classList.add("active");
+  $("#pageTitle").textContent=view[0].toUpperCase()+view.slice(1);
+  $("#sidebar").classList.remove("open");
+  if(view==="dashboard")renderDashboard(); if(view==="transactions")renderTransactions();if(view==="budgets")renderBudgets();if(view==="reports")renderReports();
+}
+function populateCategories(){
+  $("#category").innerHTML=CATEGORIES.map(c=>`<option>${c}</option>`).join("");
+  $("#budgetCategory").innerHTML=CATEGORIES.filter(c=>!["Salary","Freelance","Investment"].includes(c)).map(c=>`<option>${c}</option>`).join("");
+  $("#categoryFilter").innerHTML='<option value="all">All categories</option>'+CATEGORIES.map(c=>`<option>${c}</option>`).join("");
+}
+function totals(month=currentMonth()){
+  const tx=data.transactions.filter(t=>monthKey(t.date)===month), income=tx.filter(t=>t.type==="income").reduce((a,t)=>a+t.amount,0),expense=tx.filter(t=>t.type==="expense").reduce((a,t)=>a+t.amount,0);
+  return {income,expense,balance:income-expense,tx};
+}
+function renderDashboard(){
+  $("#monthLabel").textContent=selectedMonth.toLocaleDateString("en-IN",{month:"long",year:"numeric"});
+  const t=totals();$("#balanceValue").textContent=money(t.balance);$("#incomeValue").textContent=money(t.income);$("#expenseValue").textContent=money(t.expense);$("#savingsValue").textContent=(t.income?Math.round((t.balance/t.income)*100):0)+"%";
+  const recent=[...data.transactions].sort((a,b)=>new Date(b.date)-new Date(a.date)).slice(0,6);
+  $("#recentTransactions").innerHTML=recent.length?recent.map(txRow).join(""):'<div class="empty">No transactions yet. Add your first transaction.</div>';
+  renderCharts();
+}
+function txRow(t){return `<div class="transaction-row"><div class="tx-icon">${t.type==="income"?"↗":"↘"}</div><div class="tx-main"><strong>${esc(t.description)}</strong><small>${esc(t.category)} · ${fmtDate(t.date)}</small></div><div class="tx-amount ${t.type==="income"?"positive":"negative"}">${t.type==="income"?"+":"−"}${money(t.amount)}</div></div>`}
+function renderTransactions(){
+  const q=$("#searchInput").value.toLowerCase(),type=$("#typeFilter").value,cat=$("#categoryFilter").value,sort=$("#sortFilter").value;
+  let arr=data.transactions.filter(t=>(t.description+" "+t.note+" "+t.category).toLowerCase().includes(q)&&(type==="all"||t.type===type)&&(cat==="all"||t.category===cat));
+  arr.sort((a,b)=>sort==="highest"?b.amount-a.amount:sort==="lowest"?a.amount-b.amount:sort==="oldest"?new Date(a.date)-new Date(b.date):new Date(b.date)-new Date(a.date));
+  $("#transactionTable").innerHTML=arr.length?arr.map(t=>`<tr><td><strong>${esc(t.description)}</strong><br><small class="muted">${esc(t.note||"No note")}</small></td><td>${esc(t.category)}</td><td>${fmtDate(t.date)}</td><td><span class="type-pill ${t.type}">${t.type}</span></td><td class="${t.type==="income"?"positive":"negative"}"><strong>${t.type==="income"?"+":"−"}${money(t.amount)}</strong></td><td><div class="row-actions"><button data-edit="${t.id}" aria-label="Edit">✎</button><button data-delete="${t.id}" aria-label="Delete">⌫</button></div></td></tr>`).join(""):'<tr><td colspan="6"><div class="empty">No matching transactions.</div></td></tr>';
+}
+function renderBudgets(){
+  const month=currentMonth();
+  $("#budgetGrid").innerHTML=data.budgets.length?data.budgets.map(b=>{
+    const spent=data.transactions.filter(t=>t.type==="expense"&&t.category===b.category&&monthKey(t.date)===month).reduce((a,t)=>a+t.amount,0);
+    const pct=Math.min(100,spent/b.amount*100),cls=pct>=100?"danger":pct>=80?"warning":"";
+    return `<article class="budget-card"><div class="budget-head"><div><h3>${esc(b.category)}</h3><span>${money(spent)} spent</span></div><button class="text-btn" data-budget-delete="${b.id}">Remove</button></div><div class="progress"><div class="progress-bar ${cls}" style="width:${pct}%"></div></div><div class="budget-meta"><span>${Math.round(pct)}% used</span><strong>${money(Math.max(0,b.amount-spent))} left</strong></div></article>`
+  }).join(""):'<article class="card empty">No budgets created. Create a monthly budget to start tracking.</article>';
+}
+function renderReports(){
+  const expenses=data.transactions.filter(t=>t.type==="expense"), total=expenses.reduce((a,t)=>a+t.amount,0);
+  $("#totalTransactions").textContent=data.transactions.length;$("#averageExpense").textContent=money(expenses.length?total/expenses.length:0);$("#largestExpense").textContent=money(Math.max(0,...expenses.map(t=>t.amount)));
+  const groups={};expenses.forEach(t=>groups[t.category]=(groups[t.category]||0)+t.amount);$("#topCategory").textContent=Object.entries(groups).sort((a,b)=>b[1]-a[1])[0]?.[0]||"—";renderReportChart();
+}
+function renderCharts(){
+  const labels=[],income=[],expense=[];
+  for(let i=5;i>=0;i--){const d=new Date(selectedMonth.getFullYear(),selectedMonth.getMonth()-i,1);const k=monthKey(d);labels.push(d.toLocaleDateString("en-IN",{month:"short"}));const t=totals(k);income.push(t.income);expense.push(t.expense)}
+  ChartKit.lineChart($("#cashflowChart"),labels,[{values:income},{values:expense}]);
+  const groups={};totals().tx.filter(t=>t.type==="expense").forEach(t=>groups[t.category]=(groups[t.category]||0)+t.amount);
+  const items=Object.entries(groups).sort((a,b)=>b[1]-a[1]).slice(0,7).map(([name,value])=>({name,value}));
+  ChartKit.donut($("#categoryChart"),items);
+  $("#categoryLegend").innerHTML=items.map((x,i)=>`<span class="legend-item"><i class="legend-dot" style="background:${ChartKit.palette[i%ChartKit.palette.length]};"></i>${esc(x.name)}</span>`).join("");
+}
+function renderReportChart(){
+  const labels=[],values=[];
+  for(let i=11;i>=0;i--){const d=new Date(selectedMonth.getFullYear(),selectedMonth.getMonth()-i,1);labels.push(d.toLocaleDateString("en-IN",{month:"short",year:"2-digit"}));values.push(totals(monthKey(d)).expense)}
+  ChartKit.lineChart($("#reportChart"),labels,[{values}]);
+}
+function openTransaction(id=null){
+  $("#transactionForm").reset();$("#transactionId").value=id||"";$("#date").value=new Date().toISOString().slice(0,10);
+  if(id){const t=data.transactions.find(x=>x.id===id);if(!t)return;$("#transactionModalTitle").textContent="Edit transaction";$("#description").value=t.description;$("#amount").value=t.amount;$("#transactionType").value=t.type;$("#category").value=t.category;$("#date").value=t.date;$("#note").value=t.note||""}
+  else $("#transactionModalTitle").textContent="Add transaction";
+  openModal("transactionModal");
+}
+function saveTransaction(e){
+  e.preventDefault();
+  const id=$("#transactionId").value, obj={id:id||makeId(),description:$("#description").value.trim(),amount:Number($("#amount").value),type:$("#transactionType").value,category:$("#category").value,date:$("#date").value,note:$("#note").value.trim()};
+  if(!obj.description||obj.amount<=0)return toast("Enter a valid description and amount","error");
+  if(id){const i=data.transactions.findIndex(t=>t.id===id);data.transactions[i]=obj;toast("Transaction updated")}
+  else{data.transactions.push(obj);toast("Transaction added")}
+  saveData(data);closeModal("transactionModal");renderAll();
+}
+function deleteTransaction(id){if(!confirm("Delete this transaction?"))return;data.transactions=data.transactions.filter(t=>t.id!==id);saveData(data);toast("Transaction deleted");renderAll()}
+function saveBudget(e){
+  e.preventDefault();const category=$("#budgetCategory").value,amount=Number($("#budgetAmount").value);
+  if(amount<=0)return toast("Enter a valid budget amount","error");
+  const existing=data.budgets.find(b=>b.category===category);if(existing)existing.amount=amount;else data.budgets.push({id:makeId(),category,amount});
+  saveData(data);closeModal("budgetModal");toast(existing?"Budget updated":"Budget created");renderBudgets();
+}
+function renderAll(){renderDashboard();renderTransactions();renderBudgets();renderReports()}
+function exportData(){const blob=new Blob([JSON.stringify(data,null,2)],{type:"application/json"}),a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=`expenseflow-${new Date().toISOString().slice(0,10)}.json`;a.click();URL.revokeObjectURL(a.href);toast("Data exported")}
+function importData(file){const reader=new FileReader();reader.onload=()=>{try{const x=JSON.parse(reader.result);if(!Array.isArray(x.transactions)||!Array.isArray(x.budgets))throw Error();data={transactions:x.transactions,budgets:x.budgets,theme:x.theme==="dark"?"dark":"light"};saveData(data);applyTheme();renderAll();toast("Data imported")}catch{toast("Invalid JSON file","error")}};reader.readAsText(file)}
+
+document.addEventListener("click",e=>{
+  const nav=e.target.closest("[data-view]");if(nav){setView(nav.dataset.view);return}
+  const close=e.target.closest("[data-close]");if(close)closeModal(close.dataset.close);
+  const edit=e.target.closest("[data-edit]");if(edit)openTransaction(edit.dataset.edit);
+  const del=e.target.closest("[data-delete]");if(del)deleteTransaction(del.dataset.delete);
+  const bd=e.target.closest("[data-budget-delete]");if(bd){if(confirm("Remove this budget?")){data.budgets=data.budgets.filter(b=>b.id!==bd.dataset.budgetDelete);saveData(data);renderBudgets();toast("Budget removed")}}
+});
+$("#transactionForm").addEventListener("submit",saveTransaction);$("#budgetForm").addEventListener("submit",saveBudget);
+$("#globalAddBtn").onclick=()=>openTransaction();$("#transactionAddBtn").onclick=()=>openTransaction();$("#budgetAddBtn").onclick=()=>{ $("#budgetForm").reset();openModal("budgetModal")};
+$("#themeBtn").onclick=()=>{data.theme=data.theme==="dark"?"light":"dark";saveData(data);applyTheme()};
+$("#menuBtn").onclick=()=>$("#sidebar").classList.toggle("open");$("#exportBtn").onclick=exportData;$("#reportExportBtn").onclick=exportData;
+$("#importInput").onchange=e=>e.target.files[0]&&importData(e.target.files[0]);
+["searchInput","typeFilter","categoryFilter","sortFilter"].forEach(id=>$("#"+id).addEventListener("input",renderTransactions));
+$("#prevMonth").onclick=()=>{selectedMonth.setMonth(selectedMonth.getMonth()-1);renderAll()};$("#nextMonth").onclick=()=>{selectedMonth.setMonth(selectedMonth.getMonth()+1);renderAll()};
+window.addEventListener("resize",()=>{if($("#dashboardView").classList.contains("active"))renderCharts();if($("#reportsView").classList.contains("active"))renderReportChart()});
+window.addEventListener("keydown",e=>{if(e.key==="Escape")$$(".modal-backdrop.open").forEach(x=>closeModal(x.id))});
+populateCategories();applyTheme();renderAll();
